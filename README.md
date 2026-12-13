@@ -134,9 +134,10 @@ Recommended: **Vercel**
 
 ## License / ライセンス
 
-MIT License — See [LICENSE](LICENSE) for details.
+[AGPL-3.0](LICENSE). Copyright (C) 2026 koach08. See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+Versions published earlier under the MIT License remain available under MIT.
 
-MITライセンス — 詳細は[LICENSE](LICENSE)をご確認ください。
+AGPL-3.0 で公開しています。協力方法は [CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。以前 MIT で公開した版は、引き続き MIT で利用できます。
 
 ---
 
