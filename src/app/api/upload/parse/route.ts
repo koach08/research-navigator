@@ -1,18 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getResearchUser } from '@/lib/ai/research-auth';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
     const formData = await request.formData();
-    const file = formData.get('file') as File | null;
+    const file = formData.get('file');
 
-    if (!file) {
+    if (!(file instanceof File)) {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
 
@@ -57,8 +58,8 @@ export async function POST(request: NextRequest) {
 
     // Trim and limit text length (Claude context window consideration)
     text = text.trim();
-    if (text.length > 100000) {
-      text = text.slice(0, 100000);
+    if (text.length > 60000) {
+      return NextResponse.json({ error: '抽出された原稿が6万文字を超えました。章・節に分けてください。省略して全文として扱うことはしません。' }, { status: 413 });
     }
 
     if (!text) {

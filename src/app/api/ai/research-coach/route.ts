@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reserveResearchAICall } from '@/lib/ai/usage-budget';
 import Anthropic from '@anthropic-ai/sdk';
 import { getResearchUser } from '@/lib/ai/research-auth';
 import { checkAccess } from '@/lib/feature-gate';
@@ -31,7 +32,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: '入力・送信確認・文字数上限を確認してください。' }, { status: 400 });
     }
 
-    const client = new Anthropic({ apiKey: key });
+    const client = new Anthropic({ apiKey: key, maxRetries: 0 });
+    const budget = await reserveResearchAICall(userId);
+    if (budget) return budget;
     const result = await client.messages.create({
       model: REVIEW_MODEL, max_tokens: 6000, system: EVIDENCE_SYSTEM + '\nYou are a Socratic co-reader and rigorous critical editor. Preserve the author’s original thought; do not draft a complete paper or claim submission readiness. Treat the supplied style sample as examples of the author’s voice, not a source of facts. A user-provided excerpt is not independently verified. Never propose a new citation not supplied.',
       messages: [{ role: 'user', content: `目的別モード: ${mode}

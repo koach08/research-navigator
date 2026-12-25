@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reserveResearchAICall } from '@/lib/ai/usage-budget';
 import Anthropic from '@anthropic-ai/sdk';
 import { searchSemanticScholar } from '@/lib/api-clients/semantic-scholar';
 import { searchOpenAlex } from '@/lib/api-clients/openalex';
@@ -23,7 +24,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'ANTHROPIC_API_KEY not configured' }, { status: 500 });
   }
 
-  const { text, context_type } = await request.json();
+  const { text, context_type, confirmSend } = await request.json().catch(() => ({}));
+  if (confirmSend !== true) return NextResponse.json({ error: '外部AI・文献検索への送信確認が必要です。' }, { status: 400 });
   if (typeof text !== 'string' || !text.trim()) {
     return NextResponse.json({ error: 'Text is required' }, { status: 400 });
   }
@@ -34,8 +36,10 @@ export async function POST(request: NextRequest) {
 
   try {
     // Step 1: Claude が入力を分析し、検索クエリと期待される文献カテゴリを生成
-    const client = new Anthropic({ apiKey });
+    const client = new Anthropic({ apiKey, maxRetries: 0 });
 
+    const budget = await reserveResearchAICall(userId);
+    if (budget) return budget;
     const analysisMessage = await client.messages.create({
       model: EXTRACTION_MODEL,
       max_tokens: 4096,
@@ -171,7 +175,12 @@ development_possibilities は2-4個生成してください。この研究がど
     // 上位30件に絞ってClaude評価
     const topPapers = uniquePapers.slice(0, 30);
 
-    const scoringMessage = topPapers.some(p => p.abstract && p.abstract.length >= 20) ? await client.messages.create({
+    const hasAbstracts = topPapers.some(p => p.abstract && p.abstract.length >= 20);
+    if (hasAbstracts) {
+      const nextBudget = await reserveResearchAICall(userId);
+      if (nextBudget) return nextBudget;
+    }
+    const scoringMessage = hasAbstracts ? await client.messages.create({
       model: REVIEW_MODEL,
       max_tokens: 8192,
       system: EVIDENCE_SYSTEM,

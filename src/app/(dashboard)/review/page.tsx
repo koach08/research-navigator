@@ -101,6 +101,7 @@ const PRIORITY_CONFIG = {
 export default function ReviewPage() {
   const { user } = useAuth();
   const [text, setText] = useState('');
+  const [confirmSend, setConfirmSend] = useState(false);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<ReviewResult | null>(null);
   const [error, setError] = useState('');
@@ -138,6 +139,8 @@ export default function ReviewPage() {
       return;
     }
 
+    setUploadedText('');
+    setConfirmSend(false);
     setUploadedFile(file);
     setUploadError('');
     setUploading(true);
@@ -186,6 +189,7 @@ export default function ReviewPage() {
   }, []);
 
   const removeFile = () => {
+    setConfirmSend(false);
     setUploadedFile(null);
     setUploadedText('');
     setUploadError('');
@@ -194,7 +198,8 @@ export default function ReviewPage() {
 
   const handleSubmit = async () => {
     const combinedText = [uploadedText, text.trim()].filter(Boolean).join('\n\n---\n\n');
-    if (!combinedText || !user) return;
+    if (!combinedText || !user || !confirmSend) return;
+    setConfirmSend(false);
 
     setLoading(true);
     setError('');
@@ -204,7 +209,7 @@ export default function ReviewPage() {
       const res = await fetch('/api/ai/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-        body: JSON.stringify({ text: combinedText }),
+        body: JSON.stringify({ confirmSend, text: combinedText }),
       });
 
       const json = await res.json();
@@ -316,7 +321,7 @@ export default function ReviewPage() {
 
         <textarea
           value={text}
-          onChange={e => setText(e.target.value)}
+          onChange={e => { setText(e.target.value); setConfirmSend(false); }}
           placeholder={
             uploadedFile
               ? '追加のコンテキストやメモがあればここに入力してください（任意）...'
@@ -325,6 +330,10 @@ export default function ReviewPage() {
           className="w-full h-48 bg-zinc-900 border border-zinc-700 rounded-lg p-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-blue-500 resize-y"
         />
 
+        <label className="flex items-start gap-2 mt-3 text-xs text-zinc-300">
+          <input type="checkbox" checked={confirmSend} onChange={e => setConfirmSend(e.target.checked)} />
+          入力文をAnthropicに送信し、抽出された検索語を文献検索サービスに送信することを確認しました。個人情報・機密情報は除いてください。
+        </label>
         <div className="flex items-center justify-between mt-3">
           <p className="text-[10px] text-zinc-600">
             <AlertTriangle size={10} className="inline mr-1" />
@@ -332,7 +341,7 @@ export default function ReviewPage() {
           </p>
           <button
             onClick={handleSubmit}
-            disabled={loading || !hasInput || uploading}
+            disabled={loading || !hasInput || uploading || !confirmSend}
             className="px-6 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             {loading ? (

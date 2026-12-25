@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getResearchUser } from '@/lib/ai/research-auth';
 import { getPaperReferences, getPaperCitations } from '@/lib/api-clients/semantic-scholar';
 import { createServiceClient } from '@/lib/supabase/server';
 import { logActivityServer } from '@/lib/activity-logger-server';
 
 export async function POST(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

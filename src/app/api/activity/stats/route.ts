@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getResearchUser } from '@/lib/ai/research-auth';
 import { createServiceClient } from '@/lib/supabase/server';
 
 export async function GET(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -74,6 +75,7 @@ export async function GET(request: NextRequest) {
         .from('projects')
         .select('id, name')
         .eq('id', mostActiveProjectId)
+        .eq('user_id', userId)
         .single();
       if (project) {
         mostActiveProject = {

@@ -8,9 +8,9 @@ export function getAnthropicClient(apiKey?: string): Anthropic | null {
   if (!key) return null;
 
   // Do not put a user-supplied BYOK client in a shared singleton.
-  if (apiKey) return new Anthropic({ apiKey: key });
+  if (apiKey) return new Anthropic({ apiKey: key, maxRetries: 0 });
   if (!clientInstance) {
-    clientInstance = new Anthropic({ apiKey: key });
+    clientInstance = new Anthropic({ apiKey: key, maxRetries: 0 });
   }
   return clientInstance;
 }

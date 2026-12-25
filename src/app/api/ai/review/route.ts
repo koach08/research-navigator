@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reserveResearchAICall } from '@/lib/ai/usage-budget';
 import Anthropic from '@anthropic-ai/sdk';
 import { searchSemanticScholar } from '@/lib/api-clients/semantic-scholar';
 import { searchOpenAlex } from '@/lib/api-clients/openalex';
@@ -22,7 +23,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'ANTHROPIC_API_KEY not configured' }, { status: 500 });
   }
 
-  const { text } = await request.json();
+  const { text, confirmSend } = await request.json().catch(() => ({}));
+  if (confirmSend !== true) return NextResponse.json({ error: '外部AI・文献検索への送信確認が必要です。' }, { status: 400 });
   if (typeof text !== 'string' || !text.trim()) {
     return NextResponse.json({ error: 'Text is required' }, { status: 400 });
   }
@@ -31,9 +33,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: '原稿が長すぎます。6万文字以内の章・節に分けてください。全文読了とは扱いません。' }, { status: 413 });
   }
   try {
-    const client = new Anthropic({ apiKey });
+    const client = new Anthropic({ apiKey, maxRetries: 0 });
 
     // Step 1: Extract key claims, methodology, and generate search queries
+    const budget = await reserveResearchAICall(userId);
+    if (budget) return budget;
     const extractionMessage = await client.messages.create({
       model: EXTRACTION_MODEL,
       max_tokens: 4096,
@@ -133,6 +137,8 @@ search_queries は最大6個。一般的な概念・方法の語のみ。この�
     }
 
     // Step 3: Critical review (preliminary, abstract evidence only)
+    const nextBudget = await reserveResearchAICall(userId);
+    if (nextBudget) return nextBudget;
     const reviewMessage = await client.messages.create({
       model: REVIEW_MODEL,
       max_tokens: 8192,

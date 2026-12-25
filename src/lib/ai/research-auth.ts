@@ -6,10 +6,10 @@ export async function getResearchUser(request: NextRequest): Promise<string | nu
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
-  const supabase = createServerClient(url, key, {
-    cookies: { getAll: () => request.cookies.getAll(), setAll: () => {} },
-  });
   try {
+    const supabase = createServerClient(url, key, {
+      cookies: { getAll: () => request.cookies.getAll(), setAll: () => {} },
+    });
     const { data: { user }, error } = await supabase.auth.getUser();
     const claimed = request.headers.get('x-user-id');
     if (error || !user || (claimed && claimed !== user.id)) return null;
