@@ -34,7 +34,9 @@ interface ScoredPaper {
   citation_count: number;
   is_open_access: boolean;
   pdf_url?: string;
-  relevance: number;
+  relevance: number | null;
+  evidence_quote?: string | null;
+  evidence_scope?: string;
   recommendation_category: string;
   reason_ja: string;
   db_id?: string;
@@ -558,11 +560,11 @@ function AdvisorPaperCard({
             <h4 className="text-sm font-medium text-white leading-snug flex-1">{paper.title}</h4>
             {/* Relevance badge */}
             <span className={`flex-shrink-0 text-xs font-bold px-2 py-0.5 rounded-full ${
-              paper.relevance >= 80 ? 'bg-amber-500/20 text-amber-400' :
-              paper.relevance >= 50 ? 'bg-blue-500/20 text-blue-400' :
+              (paper.relevance ?? -1) >= 80 ? 'bg-amber-500/20 text-amber-400' :
+              (paper.relevance ?? -1) >= 50 ? 'bg-blue-500/20 text-blue-400' :
               'bg-zinc-500/20 text-zinc-400'
             }`}>
-              {paper.relevance}%
+              {paper.relevance === null ? '未評価' : `${paper.relevance}% (要旨)`}
             </span>
           </div>
 
@@ -577,6 +579,7 @@ function AdvisorPaperCard({
             <span className="text-amber-500">[AI] </span>
             {paper.reason_ja}
           </p>
+          {paper.evidence_quote && <p className="text-xs text-zinc-400 border-l-2 border-zinc-600 pl-2 mt-2">要旨の照合箇所: “{paper.evidence_quote}”</p>}
         </div>
       </div>
 
