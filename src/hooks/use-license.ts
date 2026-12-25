@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '@/hooks/use-auth';
 
 interface UsageInfo {
@@ -20,47 +20,40 @@ interface LicenseState {
   loading: boolean;
 }
 
+const EMPTY: LicenseState = {
+  plan: 'free', isPro: false, activatedAt: null, hasKey: false,
+  usage: { search: { used: 0, limit: 10 }, projects: { used: 0, limit: 2 } },
+  loading: false,
+};
+
 export function useLicense() {
-  const { user } = useAuth();
-  const [state, setState] = useState<LicenseState>({
-    plan: 'free',
-    isPro: false,
-    activatedAt: null,
-    hasKey: false,
-    usage: {
-      search: { used: 0, limit: 10 },
-      projects: { used: 0, limit: 2 },
-    },
-    loading: true,
-  });
+  const { user, loading: authLoading } = useAuth();
+  const userId = user?.id;
+  const seq = useRef(0);
+  const [result, setResult] = useState<{ userId: string; license: LicenseState } | null>(null);
 
   const fetchLicense = useCallback(async () => {
-    if (!user?.id) return;
-
+    const request = ++seq.current;
+    if (!userId) return;
+    let license = EMPTY;
     try {
-      const res = await fetch('/api/license/verify', {
-        headers: { 'x-user-id': user.id },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setState({
-          ...data,
-          loading: false,
-        });
-      } else {
-        setState(prev => ({ ...prev, loading: false }));
-      }
+      const res = await fetch('/api/license/verify', { headers: { 'x-user-id': userId } });
+      if (res.ok) license = { ...await res.json(), loading: false };
     } catch {
-      setState(prev => ({ ...prev, loading: false }));
+      // Unknown entitlement is not a Pro entitlement.
     }
-  }, [user?.id]);
+    if (request === seq.current) setResult({ userId, license });
+  }, [userId]);
 
   useEffect(() => {
-    fetchLicense();
+    void Promise.resolve().then(fetchLicense);
+    return () => { seq.current++; };
   }, [fetchLicense]);
 
+  const current = result?.userId === userId ? result?.license : null;
   return {
-    ...state,
+    ...(current ?? EMPTY),
+    loading: authLoading || (!!userId && !current),
     refresh: fetchLicense,
   };
 }

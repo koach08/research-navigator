@@ -1,5 +1,7 @@
 'use client';
 
+import { UpgradePrompt } from '@/components/license/upgrade-prompt';
+
 import { useState, useRef, useCallback } from 'react';
 import { useAuth } from '@/hooks/use-auth';
 import { useLicense } from '@/hooks/use-license';
@@ -232,7 +234,6 @@ export default function AdvisorPage() {
   const { isPro, loading: licenseLoading } = useLicense();
 
   if (!licenseLoading && !isPro) {
-    const { UpgradePrompt } = require('@/components/license/upgrade-prompt');
     return (
       <UpgradePrompt
         feature="AI Research Advisor"

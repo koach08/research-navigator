@@ -14,7 +14,6 @@ import {
   Check,
   X,
   HelpCircle,
-  ChevronDown,
   Edit3,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -169,10 +168,9 @@ function ProjectPaperCard({
   onUpdateStatus: (id: string, updates: Partial<ProjectPaper>) => void;
 }) {
   const paper = projectPaper.paper;
-  if (!paper) return null;
-
   const [showNotes, setShowNotes] = useState(false);
   const [notes, setNotes] = useState(projectPaper.notes || '');
+  if (!paper) return null;
 
   return (
     <div className="bg-zinc-800/50 border border-zinc-700/50 rounded-lg p-4">

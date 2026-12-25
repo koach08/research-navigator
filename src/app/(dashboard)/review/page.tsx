@@ -1,5 +1,7 @@
 'use client';
 
+import { UpgradePrompt } from '@/components/license/upgrade-prompt';
+
 import { useState, useRef, useCallback } from 'react';
 import { useAuth } from '@/hooks/use-auth';
 import { ResearchCoachPanel } from '@/components/research/research-coach-panel';
@@ -229,7 +231,6 @@ export default function ReviewPage() {
   const { isPro, loading: licenseLoading } = useLicense();
 
   if (!licenseLoading && !isPro) {
-    const { UpgradePrompt } = require('@/components/license/upgrade-prompt');
     return (
       <UpgradePrompt
         feature="Paper Review"

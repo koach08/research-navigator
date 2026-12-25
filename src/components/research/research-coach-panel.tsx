@@ -36,7 +36,7 @@ export function ResearchCoachPanel({ userId }: { userId: string | undefined }) {
 
   async function submit() {
     if (!userId || !note.trim() || !confirmSend || loading) return;
-    setLoading(true); setError('');
+    setLoading(true); setError(''); setConfirmSend(false);
     try {
       const response = await fetch('/api/ai/research-coach', {
         method: 'POST', headers: {'Content-Type': 'application/json', 'x-user-id': userId},
@@ -87,24 +87,24 @@ export function ResearchCoachPanel({ userId }: { userId: string | undefined }) {
         <p className="text-xs text-zinc-500 mt-1">成果物・プロジェクト名ごとに対話履歴を分離。切り替え前に未送信の入力を保存してください。</p>
       </div>
       <label className="block text-xs text-zinc-300">目的
-        <select value={mode} onChange={e => setMode(e.target.value)} className={inputClass}>
+        <select value={mode} disabled={loading} onChange={e => { setMode(e.target.value); setConfirmSend(false); }} className={inputClass}>
           {modes.map(([v,l]) => <option key={v} value={v}>{l}</option>)}
         </select>
       </label>
       <label className="block text-xs text-zinc-300">自分の考え・質問・分析結果（または査読コメントと自分の対応案）
-        <textarea value={note} onChange={e=>setNote(e.target.value)} maxLength={12000} rows={5} className={inputClass} />
+        <textarea value={note} disabled={loading} onChange={e=>{setNote(e.target.value); setConfirmSend(false);}} maxLength={12000} rows={5} className={inputClass} />
       </label>
       <div className="space-y-2">
         <p className="text-xs text-zinc-300">原典の該当箇所（任意・引用候補を照合するための入力）</p>
-        <input value={sourceTitle} onChange={e=>setSourceTitle(e.target.value)} placeholder="文献名・DOI / データ出典" maxLength={500} className={inputClass}/>
-        <input value={sourceLocator} onChange={e=>setSourceLocator(e.target.value)} placeholder="ページ・節・表番号" maxLength={300} className={inputClass}/>
-        <textarea value={sourceText} onChange={e=>setSourceText(e.target.value)} maxLength={18000} rows={4} placeholder="確認する抜粋を貼り付ける" className={inputClass}/>
+        <input value={sourceTitle} disabled={loading} onChange={e=>{setSourceTitle(e.target.value); setConfirmSend(false);}} placeholder="文献名・DOI / データ出典" maxLength={500} className={inputClass}/>
+        <input value={sourceLocator} disabled={loading} onChange={e=>{setSourceLocator(e.target.value); setConfirmSend(false);}} placeholder="ページ・節・表番号" maxLength={300} className={inputClass}/>
+        <textarea value={sourceText} disabled={loading} onChange={e=>{setSourceText(e.target.value); setConfirmSend(false);}} maxLength={18000} rows={4} placeholder="確認する抜粋を貼り付ける" className={inputClass}/>
       </div>
       {mode === 'style' && <div className="space-y-2">
-        <label className="text-xs text-zinc-300 flex gap-2"><input type="checkbox" checked={useStyleSample} onChange={e=>setUseStyleSample(e.target.checked)}/> 自分が書いた既存文章の文体サンプルを今回の校正に使用</label>
-        {useStyleSample && <textarea value={styleSample} onChange={e=>setStyleSample(e.target.value)} maxLength={8000} rows={4} className={inputClass} placeholder="本人の書いた文章のみ。機密・第三者の文章は貼り付けない。"/>}
+        <label className="text-xs text-zinc-300 flex gap-2"><input type="checkbox" checked={useStyleSample} disabled={loading} onChange={e=>{setUseStyleSample(e.target.checked); setConfirmSend(false);}}/> 自分が書いた既存文章の文体サンプルを今回の校正に使用</label>
+        {useStyleSample && <textarea value={styleSample} disabled={loading} onChange={e=>{setStyleSample(e.target.value); setConfirmSend(false);}} maxLength={8000} rows={4} className={inputClass} placeholder="本人の書いた文章のみ。機密・第三者の文章は貼り付けない。"/>}
       </div>}
-      <label className="flex gap-2 text-xs text-zinc-400"><input type="checkbox" checked={confirmSend} onChange={e=>setConfirmSend(e.target.checked)}/> このメモ・指定した抜粋・選択した文体例を既存のClaude APIへ送信することを確認しました（学生の個人情報・未許諾資料を含めない）</label>
+      <label className="flex gap-2 text-xs text-zinc-400"><input type="checkbox" checked={confirmSend} disabled={loading} onChange={e=>setConfirmSend(e.target.checked)}/> このメモ・指定した抜粋・選択した文体例を既存のClaude APIへ送信することを確認しました（学生の個人情報・未許諾資料を含めない）</label>
       <div className="flex gap-2 flex-wrap">
         <button type="button" disabled={!userId || !confirmSend || !note.trim() || loading} onClick={submit} className="rounded bg-blue-600 disabled:opacity-40 px-3 py-2 text-sm text-white">{loading ? '検討中…' : '対話する'}</button>
         <button type="button" disabled={!currentTurns.length} onClick={exportNotes} className="rounded border border-zinc-600 px-3 py-2 text-sm text-zinc-200 disabled:opacity-40">履歴をMarkdownで保存</button>

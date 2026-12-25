@@ -22,10 +22,13 @@ const cookie = 'sb-127-auth-token=base64-' + enc({access_token:token, refresh_to
 const mock = createServer(async (req,res) => {
   const url = new URL(req.url, 'http://127.0.0.1:54321');
   const q = url.searchParams;
-  const send = (status, data) => { res.writeHead(status, {'content-type':'application/json'}); res.end(JSON.stringify(data)); };
+  const cors = {'access-control-allow-origin':'http://127.0.0.1:3100','access-control-allow-headers':'*','access-control-allow-methods':'GET, POST, PATCH, DELETE, OPTIONS'};
+  if (req.method === 'OPTIONS') { res.writeHead(204,cors); res.end(); return; }
+  const send = (status, data) => { res.writeHead(status, {...cors,'content-type':'application/json'}); res.end(JSON.stringify(data)); };
   let body = ''; for await (const chunk of req) body += chunk;
   if (url.pathname === '/auth/v1/user') return req.headers.authorization === 'Bearer '+token ? send(200,user) : send(401,{message:'bad token'});
-  if (url.pathname === '/rest/v1/user_licenses') return send(200,{is_active:true});
+  if (url.pathname === '/rest/v1/user_licenses') return send(200,{is_active:true,activated_at:'2026-01-01T00:00:00Z'});
+  if (url.pathname === '/rest/v1/usage_counts') return send(200,{count});
   if (url.pathname === '/rest/v1/rpc/increment_usage') {
     const p = JSON.parse(body);
     assert.equal(p.p_user_id,owner); assert.equal(p.p_feature,'research_ai_calls');
@@ -33,6 +36,7 @@ const mock = createServer(async (req,res) => {
     return send(200,++count);
   }
   if (url.pathname === '/rest/v1/projects' || url.pathname === '/rest/v1/papers') {
+    if (req.method === 'HEAD') { res.writeHead(200,{'content-range':'0-0/1'}); res.end(); return; }
     if (req.method !== 'GET') { writes++; return send(200,[]); }
     assert.equal(q.get('user_id'),'eq.'+owner);
     if (q.get('id') === 'eq.'+project) return send(200,{id:project});
@@ -102,5 +106,6 @@ try {
   assert.equal(coached.rejected_evidence_links,1); assert.equal(coached.status,'human_review_required');
   await check('/api/ai/research-coach',429,{auth:true,method:'POST',body:coach}); assert.equal(calls,1);
   console.log('PASS',checks,'HTTP checks; mock model calls:',calls);
+
 } catch (err) { console.error(logs); throw err; }
 finally { app.kill('SIGTERM'); await once(app,'exit').catch(()=>{}); mock.close(); }
