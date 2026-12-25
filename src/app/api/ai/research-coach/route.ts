@@ -4,6 +4,8 @@ import { getResearchUser } from '@/lib/ai/research-auth';
 import { checkAccess } from '@/lib/feature-gate';
 import { REVIEW_MODEL, EVIDENCE_SYSTEM, textBlocks, parseObject, records, strings, str } from '@/lib/ai/evidence';
 
+import { OUTPUTS, outputKind } from '@/lib/ai/research-output';
+
 const MODES = ['discuss', 'read', 'review-response', 'style'] as const;
 
 export async function POST(request: NextRequest) {
@@ -16,6 +18,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
+    const output = outputKind(body.output);
+    if (!output) return NextResponse.json({ error: '成果物の種類を確認してください。' }, { status: 400 });
     const note = str(body.note);
     const mode = str(body.mode);
     const source = { title: str(body.sourceTitle), locator: str(body.sourceLocator), text: str(body.sourceText) };
@@ -31,6 +35,8 @@ export async function POST(request: NextRequest) {
     const result = await client.messages.create({
       model: REVIEW_MODEL, max_tokens: 6000, system: EVIDENCE_SYSTEM + '\nYou are a Socratic co-reader and rigorous critical editor. Preserve the author’s original thought; do not draft a complete paper or claim submission readiness. Treat the supplied style sample as examples of the author’s voice, not a source of facts. A user-provided excerpt is not independently verified. Never propose a new citation not supplied.',
       messages: [{ role: 'user', content: `目的別モード: ${mode}
+成果物: ${OUTPUTS[output].label}
+確認観点: ${OUTPUTS[output].criteria.join(' / ')}
 以下は著者によるメモ、過去の著者メモ、任意の原典抜粋と文体例。論点を一緒に練る。
 ${JSON.stringify({ note, authorHistory: history, source, styleSample })}
 JSONのみで回答。形式:
@@ -66,7 +72,7 @@ JSONのみで回答。形式:
       })),
       evidence_links: checked, rejected_evidence_links: proposed.length - checked.length,
       revision_proposals: edits, next_steps: strings(out.next_steps, 8),
-      status: 'human_review_required', source_scope: 'user_supplied_excerpt_not_independently_verified',
+      output, status: 'human_review_required', source_scope: 'user_supplied_excerpt_not_independently_verified',
       model: REVIEW_MODEL,
     } });
   } catch {

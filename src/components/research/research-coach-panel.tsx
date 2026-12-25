@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { OUTPUTS, type OutputKind } from '@/lib/ai/research-output';
 
 type Reply = {
   interpretation: string; questions: string[];
@@ -9,7 +10,7 @@ type Reply = {
   revision_proposals: { original: string; replacement: string; reason: string }[];
   next_steps: string[]; model: string; status: string;
 };
-type Turn = { note: string; mode: string; sourceTitle: string; sourceLocator: string; sourceText: string; reply: Reply };
+type Turn = { output: OutputKind; projectTitle: string; note: string; mode: string; sourceTitle: string; sourceLocator: string; sourceText: string; reply: Reply };
 const inputClass = 'w-full bg-zinc-900 border border-zinc-700 rounded p-2 text-sm text-white';
 const modes = [
   ['discuss', '論点・構造を対話で固める'], ['read', '先行研究・分析結果を一緒に読む'],
@@ -18,6 +19,8 @@ const modes = [
 
 export function ResearchCoachPanel({ userId }: { userId: string | undefined }) {
   const [mode, setMode] = useState('discuss');
+  const [output, setOutput] = useState<OutputKind>('article');
+  const [projectTitle, setProjectTitle] = useState('');
   const [note, setNote] = useState('');
   const [sourceTitle, setSourceTitle] = useState('');
   const [sourceLocator, setSourceLocator] = useState('');
@@ -29,27 +32,29 @@ export function ResearchCoachPanel({ userId }: { userId: string | undefined }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const currentTurns = turns.filter(t => t.output === output && t.projectTitle === projectTitle.trim());
+
   async function submit() {
     if (!userId || !note.trim() || !confirmSend || loading) return;
     setLoading(true); setError('');
     try {
       const response = await fetch('/api/ai/research-coach', {
         method: 'POST', headers: {'Content-Type': 'application/json', 'x-user-id': userId},
-        body: JSON.stringify({ mode, note, sourceTitle, sourceLocator, sourceText, useStyleSample,
+        body: JSON.stringify({ mode, output, note, sourceTitle, sourceLocator, sourceText, useStyleSample,
           styleSample: useStyleSample && mode === 'style' ? styleSample : '',
-          authorHistory: turns.slice(-6).map(t => t.note.slice(0,3000)), confirmSend }),
+          authorHistory: currentTurns.slice(-6).map(t => t.note.slice(0,3000)), confirmSend }),
       });
       const json = await response.json();
       if (!response.ok || !json.data) throw new Error(json.error || '対話に失敗しました');
-      setTurns(t => [...t, { mode, note, sourceTitle, sourceLocator, sourceText, reply: json.data }]);
+      setTurns(t => [...t, { mode, output, projectTitle: projectTitle.trim(), note, sourceTitle, sourceLocator, sourceText, reply: json.data }]);
       setNote(''); setConfirmSend(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : '対話に失敗しました');
     } finally { setLoading(false); }
   }
   function exportNotes() {
-    const lines = ['# Research dialogue — 著者の記録', '', 'AIの提案は未検証。著者の原文と分離。', ''];
-    turns.forEach((t,i) => {
+    const lines = ['# Research dialogue — 著者の記録', '', '成果物: ' + OUTPUTS[output].label, 'プロジェクト: ' + (projectTitle.trim() || '無題'), 'AIの提案は未検証。著者の原文と分離。', ''];
+    currentTurns.forEach((t,i) => {
       lines.push(`## Round ${i+1} — ${t.mode}`, '### 著者の原文', t.note, '',
         '### 著者が提示した原典抜粋（独立検証なし）', t.sourceTitle, t.sourceLocator, t.sourceText, '',
         '### AIの暫定解釈', t.reply.interpretation, '',
@@ -60,12 +65,27 @@ export function ResearchCoachPanel({ userId }: { userId: string | undefined }) {
         '### 次の作業', ...t.reply.next_steps.map(x => '- '+x), '');
     });
     const url = URL.createObjectURL(new Blob([lines.join('\n')], {type: 'text/markdown;charset=utf-8'}));
-    const a = document.createElement('a'); a.href = url; a.download = 'research-dialogue.md'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const a = document.createElement('a'); a.href = url; a.download = 'research-dialogue-' + output + '.md'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <details className="bg-zinc-800/50 border border-zinc-700/50 rounded-lg p-4 mb-6" open>
     <summary className="cursor-pointer text-sm font-semibold text-zinc-100">著者主導の研究対話・通読・査読対応</summary>
     <p className="text-xs text-zinc-400 mt-2 mb-3">著者の原文を変えずに記録し、AIは質問、反証、確認作業、短い差分案を提示します。入力欄ではOSの音声入力も利用できます。履歴はこの画面内のみ。終了前にMarkdownで保存してください。</p>
     <div className="space-y-3">
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="block text-xs text-zinc-300">成果物
+          <select value={output} disabled={loading} onChange={e => { if ((note.trim() || sourceTitle || sourceLocator || sourceText || styleSample) && !window.confirm('未送信の入力を破棄して成果物を切り替えますか？ 保存していない原文がある場合はキャンセルしてください。')) return; setOutput(e.target.value as OutputKind); setConfirmSend(false); setNote(''); setSourceTitle(''); setSourceLocator(''); setSourceText(''); setStyleSample(''); setUseStyleSample(false); }} className={inputClass}>
+            {Object.entries(OUTPUTS).map(([v,profile]) => <option key={v} value={v}>{profile.label}</option>)}
+          </select>
+        </label>
+        <label className="block text-xs text-zinc-300">プロジェクト名（この画面内のみ）
+          <input value={projectTitle} disabled={loading} onChange={e => { setProjectTitle(e.target.value); setConfirmSend(false); }} maxLength={120} placeholder="例：論文A、著書の第2章" className={inputClass}/>
+        </label>
+      </div>
+      <div className="border border-zinc-700 rounded p-2">
+        <p className="text-xs text-zinc-300">この成果物の確認観点（自動採点ではありません）</p>
+        <ul className="list-disc pl-5 text-xs text-zinc-400">{OUTPUTS[output].criteria.map(x => <li key={x}>{x}</li>)}</ul>
+        <p className="text-xs text-zinc-500 mt-1">成果物・プロジェクト名ごとに対話履歴を分離。切り替え前に未送信の入力を保存してください。</p>
+      </div>
       <label className="block text-xs text-zinc-300">目的
         <select value={mode} onChange={e => setMode(e.target.value)} className={inputClass}>
           {modes.map(([v,l]) => <option key={v} value={v}>{l}</option>)}
@@ -87,10 +107,10 @@ export function ResearchCoachPanel({ userId }: { userId: string | undefined }) {
       <label className="flex gap-2 text-xs text-zinc-400"><input type="checkbox" checked={confirmSend} onChange={e=>setConfirmSend(e.target.checked)}/> このメモ・指定した抜粋・選択した文体例を既存のClaude APIへ送信することを確認しました（学生の個人情報・未許諾資料を含めない）</label>
       <div className="flex gap-2 flex-wrap">
         <button type="button" disabled={!userId || !confirmSend || !note.trim() || loading} onClick={submit} className="rounded bg-blue-600 disabled:opacity-40 px-3 py-2 text-sm text-white">{loading ? '検討中…' : '対話する'}</button>
-        <button type="button" disabled={!turns.length} onClick={exportNotes} className="rounded border border-zinc-600 px-3 py-2 text-sm text-zinc-200 disabled:opacity-40">履歴をMarkdownで保存</button>
+        <button type="button" disabled={!currentTurns.length} onClick={exportNotes} className="rounded border border-zinc-600 px-3 py-2 text-sm text-zinc-200 disabled:opacity-40">履歴をMarkdownで保存</button>
       </div>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      {turns.map((t,i) => <section key={i} className="border-t border-zinc-700 pt-3 space-y-2">
+      {currentTurns.map((t,i) => <section key={i} className="border-t border-zinc-700 pt-3 space-y-2">
         <h3 className="text-sm font-semibold text-zinc-100">対話 {i+1} — 著者確認が必要</h3>
         <p className="text-xs text-zinc-500">著者の原文</p><p className="text-sm text-zinc-200 whitespace-pre-wrap">{t.note}</p>
         <p className="text-xs text-zinc-500">AIの暫定解釈（{t.reply.model}）</p><p className="text-sm text-zinc-300">{t.reply.interpretation}</p>
