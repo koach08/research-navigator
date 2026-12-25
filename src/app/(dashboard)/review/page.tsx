@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback } from 'react';
 import { useAuth } from '@/hooks/use-auth';
+import { ResearchCoachPanel } from '@/components/research/research-coach-panel';
 import { useLicense } from '@/hooks/use-license';
 import { formatAuthors, formatNumber } from '@/lib/utils';
 import {
@@ -27,6 +28,8 @@ import {
 interface PaperRef {
   paper_index: number;
   paper_title: string;
+  evidence_quote?: string;
+  evidence_scope?: string;
   title?: string;
   authors?: { name: string }[];
   year?: number;
@@ -68,7 +71,7 @@ interface ReviewResult {
   };
   review: {
     research_positioning: string;
-    originality_score: number;
+    originality_score: number | null;
     originality_explanation: string;
     comparison_with_prior_work: Comparison[];
     strengths: Strength[];
@@ -78,6 +81,8 @@ interface ReviewResult {
   };
   search_queries: { query: string; purpose: string }[];
   related_papers_count: number;
+  evidence?: { scope: string; retrieved: number; with_abstract: number; grounded_references: number; rejected_references: number; submission_status: string; model: string };
+  journal_candidates?: { venue: string; count: number; sample_doi: string | null }[];
 }
 
 const RELATION_CONFIG = {
@@ -236,6 +241,8 @@ export default function ReviewPage() {
           研究提案書や論文をアップロード（またはテキストを貼り付け）すると、AIが独自性・先行研究との比較を分析します
         </p>
       </div>
+
+      <ResearchCoachPanel userId={user?.id} />
 
       {/* Input area */}
       <div className="bg-zinc-800/50 border border-zinc-700/50 rounded-lg p-4 mb-6">
@@ -405,42 +412,24 @@ export default function ReviewPage() {
             id="originality"
             icon={Gauge}
             iconColor="text-amber-400"
-            title="独自性の評価"
+            title="独自性の仮説・投稿前ゲート"
             expanded={expandedSections.has('originality')}
             onToggle={() => toggleSection('originality')}
           >
-            <div className="flex items-center gap-4 mb-3">
-              <div className="relative w-20 h-20">
-                <svg className="w-20 h-20 transform -rotate-90" viewBox="0 0 80 80">
-                  <circle cx="40" cy="40" r="34" fill="none" stroke="#27272a" strokeWidth="6" />
-                  <circle
-                    cx="40" cy="40" r="34" fill="none"
-                    stroke={
-                      result.review.originality_score >= 70 ? '#22c55e' :
-                      result.review.originality_score >= 50 ? '#eab308' :
-                      result.review.originality_score >= 30 ? '#f97316' : '#ef4444'
-                    }
-                    strokeWidth="6"
-                    strokeDasharray={`${(result.review.originality_score / 100) * 213.6} 213.6`}
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <span className={`text-lg font-bold ${
-                    result.review.originality_score >= 70 ? 'text-green-400' :
-                    result.review.originality_score >= 50 ? 'text-yellow-400' :
-                    result.review.originality_score >= 30 ? 'text-orange-400' : 'text-red-400'
-                  }`}>
-                    {result.review.originality_score}
-                  </span>
-                </div>
-              </div>
-              <div className="flex-1">
-                <p className="text-sm text-zinc-300 leading-relaxed">
-                  {result.review.originality_explanation}
-                </p>
-              </div>
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 mb-3">
+              <p className="text-sm font-medium text-amber-300">投稿判断：未確定（原典通読・人による検証が必要）</p>
+              {result.evidence && <p className="text-xs text-zinc-400 mt-2">
+                検索候補 {result.evidence.retrieved}件 / 要旨あり {result.evidence.with_abstract}件 / 根拠照合済み参照 {result.evidence.grounded_references}件 / 不一致により除外 {result.evidence.rejected_references}件
+              </p>}
+              <p className="text-xs text-zinc-400 mt-2">要旨の抜粋だけでは新規性や査読合否を数値化できません。下の内容は暫定的な検討材料です。</p>
+              <ul className="list-disc pl-5 text-xs text-zinc-300 space-y-1 mt-3">
+                <li>主張ごとに原典・該当箇所・反証候補を照合する</li>
+                <li>データ、分析、方法、結論の整合と限界を検証する</li>
+                <li>独自の論点と著者自身の判断を確認する</li>
+                <li>投稿先の範囲・規程・研究倫理を公式サイトで確認する</li>
+              </ul>
             </div>
+            <p className="text-sm text-zinc-300 leading-relaxed">{result.review.originality_explanation}</p>
           </CollapsibleSection>
 
           {/* Research Positioning */}
@@ -495,6 +484,7 @@ export default function ReviewPage() {
                         <p className="text-xs text-zinc-400 mt-0.5">{comp.difference}</p>
                       </div>
                     </div>
+                    {comp.evidence_quote && <p className="text-xs text-zinc-400 border-l-2 border-zinc-600 pl-2 mt-2">要旨の照合箇所: “{comp.evidence_quote}”</p>}
                     {comp.doi && (
                       <div className="flex items-center gap-2 mt-2 pt-1.5 border-t border-white/5">
                         {comp.pdf_url && (
@@ -573,7 +563,7 @@ export default function ReviewPage() {
             id="citations"
             icon={BookMarked}
             iconColor="text-blue-400"
-            title="引用すべき文献"
+            title="原典確認が必要な引用候補"
             subtitle={`${result.review.papers_to_cite?.length || 0} 件`}
             expanded={expandedSections.has('citations')}
             onToggle={() => toggleSection('citations')}
@@ -593,6 +583,7 @@ export default function ReviewPage() {
                   <p className="text-xs text-blue-400/80 leading-relaxed">
                     <span className="font-medium">引用理由: </span>{cite.reason}
                   </p>
+                  {cite.evidence_quote && <p className="text-xs text-zinc-400 border-l-2 border-zinc-600 pl-2 mt-2">要旨の照合箇所: “{cite.evidence_quote}”</p>}
                   {cite.doi && (
                     <div className="flex items-center gap-2 mt-1.5 pt-1 border-t border-white/5">
                       {cite.pdf_url && (
@@ -616,6 +607,16 @@ export default function ReviewPage() {
               ))}
             </div>
           </CollapsibleSection>
+
+          {result.journal_candidates && result.journal_candidates.length > 0 && (
+            <div className="rounded-lg border border-zinc-700 p-4 space-y-2">
+              <h3 className="text-sm font-semibold text-white">投稿先の探索候補（検索文献に実在する掲載先）</h3>
+              <p className="text-xs text-zinc-400">同じ分野の掲載先を確認するための候補です。採択可能性、査読方針、費用、適合性は未確認です。</p>
+              {result.journal_candidates.map(j => <div key={j.venue} className="text-sm text-zinc-300">
+                {j.venue}（関連候補 {j.count}件） {j.sample_doi && <a className="text-blue-400 underline" target="_blank" rel="noopener noreferrer" href={`https://doi.org/${j.sample_doi}`}>掲載論文</a>}
+              </div>)}
+            </div>
+          )}
 
           {/* Overall Assessment */}
           <CollapsibleSection
