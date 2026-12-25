@@ -6,9 +6,11 @@ import { createServiceClient } from '@/lib/supabase/server';
 import { logActivityServer } from '@/lib/activity-logger-server';
 import { checkAccess } from '@/lib/feature-gate';
 import type { SearchResult } from '@/types/paper';
+import { getResearchUser } from '@/lib/ai/research-auth';
+import { MAX_MANUSCRIPT, EXTRACTION_MODEL, REVIEW_MODEL, EVIDENCE_SYSTEM, textBlocks, parseObject, safeQueries, sourceList, validPaperEvidence, strings, str, records } from '@/lib/ai/evidence';
 
 export async function POST(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -22,8 +24,12 @@ export async function POST(request: NextRequest) {
   }
 
   const { text, context_type } = await request.json();
-  if (!text) {
+  if (typeof text !== 'string' || !text.trim()) {
     return NextResponse.json({ error: 'Text is required' }, { status: 400 });
+  }
+
+  if (text.length > MAX_MANUSCRIPT) {
+    return NextResponse.json({ error: '6万文字以内の章・節に分けてください。' }, { status: 413 });
   }
 
   try {
@@ -31,8 +37,9 @@ export async function POST(request: NextRequest) {
     const client = new Anthropic({ apiKey });
 
     const analysisMessage = await client.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 2048,
+      model: EXTRACTION_MODEL,
+      max_tokens: 4096,
+      system: EVIDENCE_SYSTEM,
       messages: [
         {
           role: 'user',
@@ -73,7 +80,7 @@ ${text}
   ]
 }
 
-search_queries は以下の4カテゴリで5-8個生成:
+search_queries は一般的な概念・方法の検索語のみ、以下の4カテゴリで最大6個生成:
 - foundational: 必読の基礎的先行研究（概論、レビュー論文）
 - methodology: 方法論に関連する文献
 - recent: 最新の関連研究（直近3年）
@@ -85,13 +92,25 @@ development_possibilities は2-4個生成してください。この研究がど
       ],
     });
 
-    const analysisText = analysisMessage.content[0].type === 'text' ? analysisMessage.content[0].text : '';
-    const jsonMatch = analysisText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      return NextResponse.json({ error: 'AI analysis failed' }, { status: 500 });
+    const raw = parseObject(textBlocks(analysisMessage));
+    const analysis = {
+      research_summary: str(raw.research_summary),
+      key_concepts: strings(raw.key_concepts),
+      expected_fields: strings(raw.expected_fields),
+      advice: str(raw.advice),
+      search_queries: safeQueries(raw.search_queries),
+      next_research_directions: records(raw.next_research_directions).map(x => ({
+        title: str(x.title), description: str(x.description), rationale: str(x.rationale),
+        difficulty: ['easy','medium','hard'].includes(str(x.difficulty)) ? x.difficulty : 'medium'
+      })),
+      development_possibilities: records(raw.development_possibilities).map(x => ({
+        direction: str(x.direction), description: str(x.description),
+        potential_impact: ['high','medium','low'].includes(str(x.potential_impact)) ? x.potential_impact : 'medium'
+      })),
+    };
+    if (!analysis.search_queries.length) {
+      return NextResponse.json({ error: '一般的な検索語を抽出できませんでした。テーマを整理してください。' }, { status: 422 });
     }
-
-    const analysis = JSON.parse(jsonMatch[0]);
 
     // Step 2: 生成された検索クエリで並列検索
     const searchPromises = (analysis.search_queries || []).map(
@@ -152,9 +171,10 @@ development_possibilities は2-4個生成してください。この研究がど
     // 上位30件に絞ってClaude評価
     const topPapers = uniquePapers.slice(0, 30);
 
-    const scoringMessage = await client.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 4096,
+    const scoringMessage = topPapers.some(p => p.abstract && p.abstract.length >= 20) ? await client.messages.create({
+      model: REVIEW_MODEL,
+      max_tokens: 8192,
+      system: EVIDENCE_SYSTEM,
       messages: [
         {
           role: 'user',
@@ -164,52 +184,51 @@ development_possibilities は2-4個生成してください。この研究がど
 ${text}
 
 論文リスト:
-${topPapers.map((p, i) => `${i + 1}. "${p.title}" (${p.year || 'N/A'}) - ${p.authors?.map(a => a.name).slice(0, 2).join(', ') || 'Unknown'} - カテゴリ: ${p.search_category}
-   Abstract: ${(p.abstract || '').slice(0, 200)}...`).join('\n')}
+${sourceList(topPapers)}
 
 以下のJSON配列で回答（JSONのみ）:
 [
   {
-    "index": 1,
+    "paper_index": 1,
+    "paper_title": "リストに完全一致する論文タイトル",
+    "evidence_quote": "提示要旨からそのまま抜き出した20〜320文字",
     "relevance": 85,
     "category": "must_read | recommended | related",
     "reason_ja": "なぜこの論文が重要か（日本語、1文）"
   }
 ]
 
+根拠のない論文は返さない。得られた数値は要旨による探索順位であり研究妥当性ではない。
 category の基準:
-- must_read (関連度80%以上): この研究に絶対必要な先行研究
+- must_read (関連度80%以上): 優先して原典を確認する候補
 - recommended (関連度50-79%): 読んでおくべき文献
 - related (関連度50%未満): 参考になる関連文献`,
         },
       ],
-    });
+    }) : null;
 
-    const scoringText = scoringMessage.content[0].type === 'text' ? scoringMessage.content[0].text : '';
-    const scoringMatch = scoringText.match(/\[[\s\S]*\]/);
-    let scores: { index: number; relevance: number; category: string; reason_ja: string }[] = [];
-
-    if (scoringMatch) {
-      try {
-        scores = JSON.parse(scoringMatch[0]);
-      } catch {
-        scores = [];
-      }
+    const scoringText = scoringMessage ? textBlocks(scoringMessage) : '[]';
+    let scores: Record<string, unknown>[] = [];
+    try {
+      scores = records(JSON.parse(scoringText.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')));
+    } catch {
+      // Unparseable output stays unassessed; never assign fictitious 50%.
     }
-
-    // Step 4: 結果を整形
+    const validScores = scores.filter(s => validPaperEvidence(s, topPapers)
+      && typeof s.relevance === 'number' && Number.isFinite(s.relevance)
+      && s.relevance >= 0 && s.relevance <= 100);
     const scoredPapers = topPapers.map((paper, i) => {
-      const score = scores.find(s => s.index === i + 1);
+      const score = validScores.find(s => s.paper_index === i + 1);
+      const relevance = score ? Math.round(score.relevance as number) : null;
+      const category = relevance === null ? 'related' : relevance >= 80 ? 'must_read' : relevance >= 50 ? 'recommended' : 'related';
       return {
-        ...paper,
-        relevance: score?.relevance ?? 50,
-        recommendation_category: score?.category ?? 'related',
-        reason_ja: score?.reason_ja ?? '',
+        ...paper, relevance, recommendation_category: category,
+        reason_ja: score ? str(score.reason_ja, '原典の確認が必要です。') : '要旨の根拠を照合できないため未評価。原典を確認してください。',
+        evidence_quote: score ? str(score.evidence_quote) : null,
+        evidence_scope: score ? 'abstract_excerpt_only' : 'unassessed',
       };
     });
-
-    // 関連度でソート
-    scoredPapers.sort((a, b) => b.relevance - a.relevance);
+    scoredPapers.sort((a, b) => (b.relevance ?? -1) - (a.relevance ?? -1));
 
     // Step 5: 論文をDBにキャッシュ
     const supabase = createServiceClient();
@@ -241,7 +260,7 @@ category の基準:
               is_open_access: paper.is_open_access,
               pdf_url: paper.pdf_url || null,
               fields_of_study: paper.fields_of_study || null,
-              ai_relevance_score: paper.relevance / 100,
+              ai_relevance_score: paper.relevance === null ? null : paper.relevance / 100,
             })
             .select('id')
             .single();
@@ -275,14 +294,14 @@ category の基準:
         categories: [
           {
             id: 'must_read',
-            label: '必読文献',
-            description: 'この研究に不可欠な先行研究',
+            label: '原典確認の優先候補',
+            description: '要旨に基づく探索順位。全文は未確認。',
             papers: scoredPapers.filter(p => p.recommendation_category === 'must_read'),
           },
           {
             id: 'recommended',
             label: '推奨文献',
-            description: '読んでおくべき関連文献',
+            description: '原典を確認する候補。全文は未確認。',
             papers: scoredPapers.filter(p => p.recommendation_category === 'recommended'),
           },
           {
@@ -298,8 +317,7 @@ category の基準:
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Research advisor failed';
-    console.error('Research advisor error:', error);
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('Research advisor failed (no manuscript logged)');
+    return NextResponse.json({ error: '研究アドバイスに失敗しました。章・節を分けて再試行してください。' }, { status: 500 });
   }
 }
