@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getResearchUser } from '@/lib/ai/research-auth';
 import { createServiceClient } from '@/lib/supabase/server';
 import { logActivityServer } from '@/lib/activity-logger-server';
 
@@ -7,12 +8,12 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const supabase = createServiceClient();
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
 
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  const supabase = createServiceClient();
 
   // Verify project ownership
   const { data: project } = await supabase
@@ -28,7 +29,8 @@ export async function GET(
 
   const { data, error } = await supabase
     .from('project_papers')
-    .select('*, paper:papers(*)')
+    .select('*, paper:papers!inner(*)')
+    .eq('paper.user_id', userId)
     .eq('project_id', id)
     .order('added_at', { ascending: false });
 
@@ -44,12 +46,12 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: projectId } = await params;
-  const supabase = createServiceClient();
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
 
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  const supabase = createServiceClient();
 
   const body = await request.json();
   const { paper_id } = body;
@@ -57,6 +59,11 @@ export async function POST(
   if (!paper_id) {
     return NextResponse.json({ error: 'paper_id is required' }, { status: 400 });
   }
+
+  const { data: project } = await supabase.from('projects').select('id').eq('id', projectId).eq('user_id', userId).maybeSingle();
+  if (!project) return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+  const { data: paper } = await supabase.from('papers').select('id').eq('id', paper_id).eq('user_id', userId).maybeSingle();
+  if (!paper) return NextResponse.json({ error: 'Paper not found' }, { status: 404 });
 
   // Check if already added
   const { data: existing } = await supabase
@@ -96,12 +103,12 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id: projectId } = await params;
-  const supabase = createServiceClient();
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
 
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  const supabase = createServiceClient();
 
   const body = await request.json();
   const { id: ppId, ...updates } = body;
@@ -109,6 +116,11 @@ export async function PATCH(
   if (!ppId) {
     return NextResponse.json({ error: 'id is required' }, { status: 400 });
   }
+
+  const { data: project } = await supabase.from('projects').select('id').eq('id', projectId).eq('user_id', userId).maybeSingle();
+  if (!project) return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+  const { data: link } = await supabase.from('project_papers').select('paper_id, paper:papers!inner(id)').eq('id', ppId).eq('project_id', projectId).eq('paper.user_id', userId).maybeSingle();
+  if (!link) return NextResponse.json({ error: 'Paper link not found' }, { status: 404 });
 
   const allowedFields = ['status', 'read_status', 'cite_decision', 'priority', 'citation_context', 'notes', 'tags'];
   const safeUpdates: Record<string, unknown> = { updated_at: new Date().toISOString() };

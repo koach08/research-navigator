@@ -1,21 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reserveResearchAICall } from '@/lib/ai/usage-budget';
+import { getResearchUser } from '@/lib/ai/research-auth';
 import { generateSummary } from '@/lib/ai/client';
 import { createServiceClient } from '@/lib/supabase/server';
 import { logActivityServer } from '@/lib/activity-logger-server';
 
 export async function POST(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { abstract, title, paper_id } = await request.json();
+  const { abstract, title, paper_id } = await request.json().catch(() => ({}));
 
-  if (!abstract || !title) {
+  if (typeof abstract !== 'string' || typeof title !== 'string' || !abstract.trim() || !title.trim() || abstract.length > 18000 || title.length > 1000) {
     return NextResponse.json({ error: 'Title and abstract are required' }, { status: 400 });
   }
 
   try {
+    const budget = await reserveResearchAICall(userId);
+    if (budget) return budget;
     const summary = await generateSummary(abstract, title);
 
     if (!summary) {

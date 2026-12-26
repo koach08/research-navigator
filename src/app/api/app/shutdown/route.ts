@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getResearchUser } from '@/lib/ai/research-auth';
 
 export async function POST(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  // Send response before shutting down
-  const response = NextResponse.json({ message: 'Shutting down...' });
-
-  // Delay shutdown slightly so the response can be sent
-  setTimeout(() => {
-    process.exit(0);
-  }, 500);
-
-  return response;
+  return NextResponse.json({ error: 'Server shutdown is disabled. Sign out instead.' }, { status: 410 });
 }

@@ -29,6 +29,7 @@ export function Header() {
       const res = await fetch('/api/app/export', {
         headers: { 'x-user-id': user.id },
       });
+      if (!res.ok) throw new Error('Backup failed');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -48,20 +49,8 @@ export function Header() {
 
   const handleQuit = async () => {
     if (!user) return;
-    // Save before quit
-    try {
-      await fetch('/api/app/shutdown', {
-        method: 'POST',
-        headers: { 'x-user-id': user.id },
-      });
-    } catch {
-      // Server shutting down
-    }
-    window.close();
-    // Fallback if window.close doesn't work
-    setTimeout(() => {
-      document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;background:#09090b;color:#71717a;font-family:sans-serif;"><div style="text-align:center"><p style="font-size:18px;margin-bottom:8px">Research Navigator を終了しました</p><p style="font-size:13px">このタブを閉じてください</p></div></div>';
-    }, 600);
+    await signOut();
+    window.location.assign('/login');
   };
 
   return (
@@ -71,7 +60,7 @@ export function Header() {
         <span className="text-xs text-zinc-600 font-medium">Research Navigator</span>
         <span className="flex items-center gap-1 text-[10px] text-zinc-600">
           {online ? (
-            <><Cloud size={10} className="text-green-500" /> 自動保存中</>
+            <><Cloud size={10} className="text-green-500" /> オンライン</>
           ) : (
             <><CloudOff size={10} className="text-red-400" /> オフライン</>
           )}
@@ -94,7 +83,7 @@ export function Header() {
               ? 'text-green-400 bg-green-500/10'
               : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
           }`}
-          title="データをバックアップ保存（JSONファイル）"
+          title="登録済みデータをバックアップ（JSONファイル。未保存の対話・原稿を除く）"
         >
           {saved ? <Check size={12} /> : <Save size={12} />}
           {saving ? '保存中...' : saved ? '保存完了' : '保存'}
@@ -130,7 +119,7 @@ export function Header() {
               <div className="absolute right-0 top-full mt-1 bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl p-4 w-56 z-50">
                 <p className="text-sm text-zinc-200 mb-1">終了しますか？</p>
                 <p className="text-[10px] text-zinc-500 mb-4">
-                  データはSupabaseに自動保存されています。サーバーを停止してアプリを閉じます。
+                  ログアウトします。未保存の原稿やAIとの対話は事前に保存してください。
                 </p>
                 <div className="flex gap-2">
                   <button

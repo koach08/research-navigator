@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getResearchUser } from '@/lib/ai/research-auth';
 import { unifiedSearch } from '@/lib/search/unified';
 import { createServiceClient } from '@/lib/supabase/server';
 import { logActivityServer } from '@/lib/activity-logger-server';
@@ -6,7 +7,7 @@ import { checkAccess, trackUsage } from '@/lib/feature-gate';
 import type { UnifiedSearchResult } from '@/types/paper';
 
 export async function GET(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }

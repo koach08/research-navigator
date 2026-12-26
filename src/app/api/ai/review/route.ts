@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reserveResearchAICall } from '@/lib/ai/usage-budget';
 import Anthropic from '@anthropic-ai/sdk';
 import { searchSemanticScholar } from '@/lib/api-clients/semantic-scholar';
 import { searchOpenAlex } from '@/lib/api-clients/openalex';
 import { logActivityServer } from '@/lib/activity-logger-server';
 import { checkAccess } from '@/lib/feature-gate';
 import type { SearchResult } from '@/types/paper';
+import { getResearchUser } from '@/lib/ai/research-auth';
+import { MAX_MANUSCRIPT, EXTRACTION_MODEL, REVIEW_MODEL, EVIDENCE_SYSTEM, textBlocks, parseObject, safeQueries, sourceList, validPaperEvidence, strings, str, records, journalCandidates } from '@/lib/ai/evidence';
 
 export async function POST(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -20,25 +23,32 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'ANTHROPIC_API_KEY not configured' }, { status: 500 });
   }
 
-  const { text } = await request.json();
-  if (!text) {
+  const { text, confirmSend } = await request.json().catch(() => ({}));
+  if (confirmSend !== true) return NextResponse.json({ error: '外部AI・文献検索への送信確認が必要です。' }, { status: 400 });
+  if (typeof text !== 'string' || !text.trim()) {
     return NextResponse.json({ error: 'Text is required' }, { status: 400 });
   }
 
+  if (text.length > MAX_MANUSCRIPT) {
+    return NextResponse.json({ error: '原稿が長すぎます。6万文字以内の章・節に分けてください。全文読了とは扱いません。' }, { status: 413 });
+  }
   try {
-    const client = new Anthropic({ apiKey });
+    const client = new Anthropic({ apiKey, maxRetries: 0 });
 
     // Step 1: Extract key claims, methodology, and generate search queries
+    const budget = await reserveResearchAICall(userId);
+    if (budget) return budget;
     const extractionMessage = await client.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 2048,
+      model: EXTRACTION_MODEL,
+      max_tokens: 4096,
+      system: EVIDENCE_SYSTEM,
       messages: [
         {
           role: 'user',
           content: `あなたは学術論文の査読者です。以下の研究テキストから、主要な主張、方法論、研究課題を抽出し、関連する先行研究を見つけるための検索クエリを生成してください。
 
 テキスト:
-${text.slice(0, 15000)}
+${text}
 
 以下のJSON形式で回答してください（JSONのみ）:
 {
@@ -55,18 +65,20 @@ ${text.slice(0, 15000)}
   ]
 }
 
-search_queries は5-8個生成してください。この研究の独自性を検証するために、類似研究や関連する先行研究を幅広く検索できるクエリにしてください。`,
+search_queries は最大6個。一般的な概念・方法の語のみ。この研究の独自性を検証するために、類似研究や関連する先行研究を幅広く検索できるクエリにしてください。`,
         },
       ],
     });
 
-    const extractionText = extractionMessage.content[0].type === 'text' ? extractionMessage.content[0].text : '';
-    const extractionMatch = extractionText.match(/\{[\s\S]*\}/);
-    if (!extractionMatch) {
-      return NextResponse.json({ error: 'AI extraction failed' }, { status: 500 });
+    const raw = parseObject(textBlocks(extractionMessage));
+    const extraction = {
+      title_guess: str(raw.title_guess), research_questions: strings(raw.research_questions),
+      key_claims: strings(raw.key_claims), methodology: str(raw.methodology, '未記載'),
+      field: str(raw.field, '未確認'), search_queries: safeQueries(raw.search_queries),
+    };
+    if (!extraction.search_queries.length) {
+      return NextResponse.json({ error: '検証できる一般的な検索語を抽出できませんでした。テーマを短く整理してください。' }, { status: 422 });
     }
-
-    const extraction = JSON.parse(extractionMatch[0]);
 
     // Step 2: Search for related work using generated queries
     const searchPromises = (extraction.search_queries || []).map(
@@ -120,17 +132,24 @@ search_queries は5-8個生成してください。この研究の独自性を�
 
     const topPapers = uniquePapers.slice(0, 25);
 
-    // Step 3: Claude evaluates originality, positioning, strengths, improvements
+    if (!topPapers.some(p => p.abstract && p.abstract.length >= 20)) {
+      return NextResponse.json({ error: '要旨を確認できる先行研究が得られませんでした。独自性や引用を推測せず、検索条件または原典を確認してください。' }, { status: 422 });
+    }
+
+    // Step 3: Critical review (preliminary, abstract evidence only)
+    const nextBudget = await reserveResearchAICall(userId);
+    if (nextBudget) return nextBudget;
     const reviewMessage = await client.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 4096,
+      model: REVIEW_MODEL,
+      max_tokens: 8192,
+      system: EVIDENCE_SYSTEM,
       messages: [
         {
           role: 'user',
           content: `あなたは経験豊富な学術査読者です。以下の研究テキストと、検索で見つかった関連文献リストに基づいて、詳細な査読レビューを行ってください。
 
 ## 研究テキスト:
-${text.slice(0, 10000)}
+${text}
 
 ## 抽出された情報:
 - 研究課題: ${extraction.research_questions?.join(', ') || 'N/A'}
@@ -139,18 +158,17 @@ ${text.slice(0, 10000)}
 - 分野: ${extraction.field || 'N/A'}
 
 ## 関連文献リスト:
-${topPapers.map((p, i) => `${i + 1}. "${p.title}" (${p.year || 'N/A'}) - ${p.authors?.map(a => a.name).slice(0, 2).join(', ') || 'Unknown'}
-   Abstract: ${(p.abstract || '').slice(0, 200)}...`).join('\n')}
+${sourceList(topPapers)}
 
 以下のJSON形式で回答してください（JSONのみ）:
 {
   "research_positioning": "この研究が学術分野でどこに位置づけられるか。どの研究の流れに属し、どのギャップを埋めようとしているか（3-5文）",
-  "originality_score": 75,
-  "originality_explanation": "独自性スコアの根拠。どこが新しく、どこが既存研究と重なるか（3-5文）",
+  "originality_explanation": "独自性の仮説、反証候補、未確認の範囲。数値採点や査読合否予測はしない。",
   "comparison_with_prior_work": [
     {
       "paper_index": 1,
-      "paper_title": "関連論文のタイトル",
+      "paper_title": "リストの完全一致タイトル",
+      "evidence_quote": "提示された要旨からそのまま抜き出した20〜320文字",
       "similarity": "どこが類似しているか",
       "difference": "どこが異なるか",
       "relation": "complementary | overlapping | extending | contrasting"
@@ -172,67 +190,53 @@ ${topPapers.map((p, i) => `${i + 1}. "${p.title}" (${p.year || 'N/A'}) - ${p.aut
   "papers_to_cite": [
     {
       "paper_index": 1,
-      "paper_title": "引用すべき論文のタイトル",
+      "paper_title": "リストの完全一致タイトル",
+      "evidence_quote": "提示された要旨からそのまま抜き出した20〜320文字",
       "reason": "なぜ引用すべきか（1文）"
     }
   ],
   "overall_assessment": "総合的な評価コメント（3-5文）"
 }
 
-originality_score は0-100の整数で:
-- 90-100: 非常に独創的、新しいパラダイムの提案
-- 70-89: かなり独自性がある、新しい視点やアプローチ
-- 50-69: ある程度の独自性、既存研究の改良や拡張
-- 30-49: 限定的な独自性、多くが既存研究と重なる
-- 0-29: ほぼ既存研究の繰り返し
-
-comparison_with_prior_work は最も関連度の高い3-5件について詳述してください。
-strengths は3-5個、improvements は3-5個、papers_to_cite は3-8個提案してください。`,
+採点や採否予測はしない。要旨で支持される仮説と原典通読が必要な論点を分ける。
+paper_index・paper_title・evidence_quote が一致する場合のみ比較・引用候補を作る。根拠がなければ空配列。
+方法の妥当性、代替説明、反証可能性、限界、研究倫理、構造と結論のつながりについて厳しく改善案を挙げる。
+原稿にない結果を補わず、改善点は著者が確認できる質問・行動にする。`,
         },
       ],
     });
 
-    const reviewText = reviewMessage.content[0].type === 'text' ? reviewMessage.content[0].text : '';
-    const reviewMatch = reviewText.match(/\{[\s\S]*\}/);
-    if (!reviewMatch) {
-      return NextResponse.json({ error: 'AI review failed' }, { status: 500 });
-    }
-
-    const review = JSON.parse(reviewMatch[0]);
-
-    // Enrich comparison and citation papers with full info from search results
-    const enrichPaperRef = (ref: { paper_index: number; paper_title: string }) => {
-      const paper = topPapers[ref.paper_index - 1];
-      if (paper) {
-        return {
-          ...ref,
-          title: paper.title,
-          authors: paper.authors,
-          year: paper.year,
-          doi: paper.doi,
-          venue: paper.venue,
-          is_open_access: paper.is_open_access,
-          pdf_url: paper.pdf_url,
-          citation_count: paper.citation_count,
-        };
-      }
-      return ref;
+    const review = parseObject(textBlocks(reviewMessage));
+    const proposed = [...records(review.comparison_with_prior_work), ...records(review.papers_to_cite)];
+    const enrichPaperRef = (ref: Record<string, unknown>) => {
+      const paper = topPapers[(ref.paper_index as number) - 1];
+      return {
+        ...ref, paper_title: paper.title, title: paper.title, authors: paper.authors,
+        year: paper.year, doi: paper.doi, venue: paper.venue, is_open_access: paper.is_open_access,
+        pdf_url: paper.pdf_url, citation_count: paper.citation_count,
+        evidence_scope: 'abstract_excerpt_only',
+      };
     };
-
-    const enrichedComparisons = (review.comparison_with_prior_work || []).map(
-      (c: { paper_index: number; paper_title: string; similarity: string; difference: string; relation: string }) =>
-        enrichPaperRef(c)
-    );
-
-    const enrichedCitations = (review.papers_to_cite || []).map(
-      (c: { paper_index: number; paper_title: string; reason: string }) =>
-        enrichPaperRef(c)
-    );
+    const enrichedComparisons = records(review.comparison_with_prior_work)
+      .filter(ref => validPaperEvidence(ref, topPapers))
+      .map(ref => enrichPaperRef({ ...ref, similarity: str(ref.similarity), difference: str(ref.difference),
+        relation: ['complementary','overlapping','extending','contrasting'].includes(str(ref.relation)) ? ref.relation : 'complementary' }));
+    const enrichedCitations = records(review.papers_to_cite)
+      .filter(ref => validPaperEvidence(ref, topPapers))
+      .map(ref => enrichPaperRef({ ...ref, reason: str(ref.reason) }));
+    const evidence = {
+      scope: 'abstract_excerpt_only', retrieved: topPapers.length,
+      with_abstract: topPapers.filter(p => !!p.abstract).length,
+      grounded_references: enrichedComparisons.length + enrichedCitations.length,
+      rejected_references: proposed.length - enrichedComparisons.length - enrichedCitations.length,
+      submission_status: 'human_review_required',
+      model: REVIEW_MODEL,
+    };
 
     // Log activity
     logActivityServer(userId, 'review_query', 'review', undefined, {
       text_length: text.length,
-      originality_score: review.originality_score,
+      evidence_scope: evidence.scope,
       related_papers_found: topPapers.length,
     });
 
@@ -246,22 +250,23 @@ strengths は3-5個、improvements は3-5個、papers_to_cite は3-8個提案し
           field: extraction.field,
         },
         review: {
-          research_positioning: review.research_positioning,
-          originality_score: review.originality_score,
-          originality_explanation: review.originality_explanation,
+          research_positioning: str(review.research_positioning, '未確認'),
+          originality_score: null,
+          originality_explanation: str(review.originality_explanation, '全文・研究方法の確認が必要です。'),
           comparison_with_prior_work: enrichedComparisons,
-          strengths: review.strengths,
-          improvements: review.improvements,
+          strengths: records(review.strengths).map(x => ({ point: str(x.point), explanation: str(x.explanation) })),
+          improvements: records(review.improvements).map(x => ({ point: str(x.point), explanation: str(x.explanation), priority: ['high','medium','low'].includes(str(x.priority)) ? x.priority : 'high' })),
           papers_to_cite: enrichedCitations,
-          overall_assessment: review.overall_assessment,
+          overall_assessment: str(review.overall_assessment, '人による追加検証が必要です。'),
         },
         search_queries: extraction.search_queries,
         related_papers_count: topPapers.length,
+        evidence,
+        journal_candidates: journalCandidates(topPapers),
       },
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Review analysis failed';
-    console.error('Review error:', error);
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('Review analysis failed (no manuscript logged)');
+    return NextResponse.json({ error: '査読支援に失敗しました。原稿を短い節に分けて再試行してください。' }, { status: 500 });
   }
 }

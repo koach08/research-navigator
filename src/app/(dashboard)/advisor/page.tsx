@@ -1,5 +1,7 @@
 'use client';
 
+import { UpgradePrompt } from '@/components/license/upgrade-prompt';
+
 import { useState, useRef, useCallback } from 'react';
 import { useAuth } from '@/hooks/use-auth';
 import { useLicense } from '@/hooks/use-license';
@@ -34,7 +36,9 @@ interface ScoredPaper {
   citation_count: number;
   is_open_access: boolean;
   pdf_url?: string;
-  relevance: number;
+  relevance: number | null;
+  evidence_quote?: string | null;
+  evidence_scope?: string;
   recommendation_category: string;
   reason_ja: string;
   db_id?: string;
@@ -106,6 +110,7 @@ export default function AdvisorPage() {
   const { user } = useAuth();
   const { projects } = useProjects();
   const [text, setText] = useState('');
+  const [confirmSend, setConfirmSend] = useState(false);
   const [contextType, setContextType] = useState('研究テーマ');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AdvisorResult | null>(null);
@@ -130,6 +135,8 @@ export default function AdvisorPage() {
       return;
     }
 
+    setUploadedText('');
+    setConfirmSend(false);
     setUploadedFile(file);
     setUploadError('');
     setUploading(true);
@@ -178,6 +185,7 @@ export default function AdvisorPage() {
   }, []);
 
   const removeFile = () => {
+    setConfirmSend(false);
     setUploadedFile(null);
     setUploadedText('');
     setUploadError('');
@@ -186,7 +194,8 @@ export default function AdvisorPage() {
 
   const handleSubmit = async () => {
     const combinedText = [text.trim(), uploadedText].filter(Boolean).join('\n\n---\n\n');
-    if (!combinedText || !user) return;
+    if (!combinedText || !user || !confirmSend) return;
+    setConfirmSend(false);
 
     setLoading(true);
     setError('');
@@ -196,7 +205,7 @@ export default function AdvisorPage() {
       const res = await fetch('/api/ai/research-advisor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-        body: JSON.stringify({ text: combinedText, context_type: contextType }),
+        body: JSON.stringify({ confirmSend, text: combinedText, context_type: contextType }),
       });
 
       const json = await res.json();
@@ -225,7 +234,6 @@ export default function AdvisorPage() {
   const { isPro, loading: licenseLoading } = useLicense();
 
   if (!licenseLoading && !isPro) {
-    const { UpgradePrompt } = require('@/components/license/upgrade-prompt');
     return (
       <UpgradePrompt
         feature="AI Research Advisor"
@@ -328,7 +336,7 @@ export default function AdvisorPage() {
 
         <textarea
           value={text}
-          onChange={e => setText(e.target.value)}
+          onChange={e => { setText(e.target.value); setConfirmSend(false); }}
           placeholder={
             uploadedFile
               ? 'アップロードしたファイルに加えて、追加のメモや指示があればここに入力してください（任意）...'
@@ -341,6 +349,10 @@ export default function AdvisorPage() {
           className="w-full h-48 bg-zinc-900 border border-zinc-700 rounded-lg p-3 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-blue-500 resize-y"
         />
 
+        <label className="flex items-start gap-2 mt-3 text-xs text-zinc-300">
+          <input type="checkbox" checked={confirmSend} onChange={e => setConfirmSend(e.target.checked)} />
+          入力文をAnthropicに送信し、抽出された検索語を文献検索サービスに送信することを確認しました。個人情報・機密情報は除いてください。
+        </label>
         <div className="flex items-center justify-between mt-3">
           <p className="text-[10px] text-zinc-600">
             <AlertTriangle size={10} className="inline mr-1" />
@@ -348,7 +360,7 @@ export default function AdvisorPage() {
           </p>
           <button
             onClick={handleSubmit}
-            disabled={loading || !hasInput || uploading}
+            disabled={loading || !hasInput || uploading || !confirmSend}
             className="px-6 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             {loading ? (
@@ -558,11 +570,11 @@ function AdvisorPaperCard({
             <h4 className="text-sm font-medium text-white leading-snug flex-1">{paper.title}</h4>
             {/* Relevance badge */}
             <span className={`flex-shrink-0 text-xs font-bold px-2 py-0.5 rounded-full ${
-              paper.relevance >= 80 ? 'bg-amber-500/20 text-amber-400' :
-              paper.relevance >= 50 ? 'bg-blue-500/20 text-blue-400' :
+              (paper.relevance ?? -1) >= 80 ? 'bg-amber-500/20 text-amber-400' :
+              (paper.relevance ?? -1) >= 50 ? 'bg-blue-500/20 text-blue-400' :
               'bg-zinc-500/20 text-zinc-400'
             }`}>
-              {paper.relevance}%
+              {paper.relevance === null ? '未評価' : `${paper.relevance}% (要旨)`}
             </span>
           </div>
 
@@ -577,6 +589,7 @@ function AdvisorPaperCard({
             <span className="text-amber-500">[AI] </span>
             {paper.reason_ja}
           </p>
+          {paper.evidence_quote && <p className="text-xs text-zinc-400 border-l-2 border-zinc-600 pl-2 mt-2">要旨の照合箇所: “{paper.evidence_quote}”</p>}
         </div>
       </div>
 

@@ -2,10 +2,10 @@
 
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import type { User, SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '@/lib/supabase/client';
 
 function getSupabaseClient(): SupabaseClient | null {
   try {
-    const { createClient } = require('@/lib/supabase/client');
     return createClient();
   } catch {
     return null;
@@ -19,7 +19,6 @@ export function useAuth() {
 
   useEffect(() => {
     if (!supabase) {
-      setLoading(false);
       return;
     }
 
@@ -55,5 +54,5 @@ export function useAuth() {
     await supabase.auth.signOut();
   }, [supabase]);
 
-  return { user, loading, signIn, signUp, signOut };
+  return { user, loading: !!supabase && loading, signIn, signUp, signOut };
 }

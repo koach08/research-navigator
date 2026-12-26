@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getResearchUser } from '@/lib/ai/research-auth';
 import { createServiceClient } from '@/lib/supabase/server';
 
 export async function GET(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -16,6 +17,8 @@ export async function GET(request: NextRequest) {
   let paperIds: string[] = [];
 
   if (projectId) {
+    const { data: project } = await supabase.from('projects').select('id').eq('id', projectId).eq('user_id', userId).maybeSingle();
+    if (!project) return NextResponse.json({ error: 'Project not found' }, { status: 404 });
     const { data: projectPapers } = await supabase
       .from('project_papers')
       .select('paper_id')
@@ -37,7 +40,11 @@ export async function GET(request: NextRequest) {
   const { data: papers } = await supabase
     .from('papers')
     .select('id, title, year, citation_count, authors, semantic_scholar_id, is_open_access, doi, venue')
+    .eq('user_id', userId)
     .in('id', paperIds);
+
+  paperIds = (papers || []).map(p => p.id);
+  if (!paperIds.length) return NextResponse.json({ data: { nodes: [], edges: [] } });
 
   // Get all edges where either citing or cited is in our paper set
   const { data: edges } = await supabase
@@ -59,6 +66,7 @@ export async function GET(request: NextRequest) {
     const { data } = await supabase
       .from('papers')
       .select('id, title, year, citation_count, authors, semantic_scholar_id, is_open_access, doi, venue')
+      .eq('user_id', userId)
       .in('id', missingIds);
     additionalPapers = data || [];
   }
@@ -78,7 +86,8 @@ export async function GET(request: NextRequest) {
     in_project: paperIds.includes(p.id),
   }));
 
-  const graphEdges = (edges || []).map(e => ({
+  const nodeIds = new Set(nodes.map(n => n.id));
+  const graphEdges = (edges || []).filter(e => nodeIds.has(e.citing_paper_id) && nodeIds.has(e.cited_paper_id)).map(e => ({
     source: e.citing_paper_id,
     target: e.cited_paper_id,
     context_type: e.context_type,

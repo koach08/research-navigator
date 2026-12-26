@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { EXTRACTION_MODEL, EVIDENCE_SYSTEM, textBlocks, parseObject, str, strings } from './evidence';
 
 let clientInstance: Anthropic | null = null;
 
@@ -6,8 +7,10 @@ export function getAnthropicClient(apiKey?: string): Anthropic | null {
   const key = apiKey || process.env.ANTHROPIC_API_KEY;
   if (!key) return null;
 
-  if (!clientInstance || apiKey) {
-    clientInstance = new Anthropic({ apiKey: key });
+  // Do not put a user-supplied BYOK client in a shared singleton.
+  if (apiKey) return new Anthropic({ apiKey: key, maxRetries: 0 });
+  if (!clientInstance) {
+    clientInstance = new Anthropic({ apiKey: key, maxRetries: 0 });
   }
   return clientInstance;
 }
@@ -18,11 +21,12 @@ export async function generateSummary(
   apiKey?: string
 ): Promise<{ summary_ja: string; summary_en: string; key_findings: string[] } | null> {
   const client = getAnthropicClient(apiKey);
-  if (!client) return null;
+  if (!client || !abstract?.trim()) return null;
 
   const message = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 1024,
+    model: EXTRACTION_MODEL,
+    max_tokens: 4096,
+    system: EVIDENCE_SYSTEM,
     messages: [
       {
         role: 'user',
@@ -42,10 +46,8 @@ export async function generateSummary(
   });
 
   try {
-    const text = message.content[0].type === 'text' ? message.content[0].text : '';
-    const jsonMatch = text.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return null;
-    return JSON.parse(jsonMatch[0]);
+    const result = parseObject(textBlocks(message));
+    return { summary_ja: str(result.summary_ja), summary_en: str(result.summary_en), key_findings: strings(result.key_findings) };
   } catch {
     return null;
   }

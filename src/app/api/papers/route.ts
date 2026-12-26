@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getResearchUser } from '@/lib/ai/research-auth';
 import { createServiceClient } from '@/lib/supabase/server';
 
 export async function GET(request: NextRequest) {
-  const supabase = createServiceClient();
-  const userId = request.headers.get('x-user-id');
+  const userId = await getResearchUser(request);
 
   if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  const supabase = createServiceClient();
 
   const { searchParams } = new URL(request.url);
   const limit = parseInt(searchParams.get('limit') || '50');
